@@ -8,7 +8,7 @@ export const useKeyboardShortcuts = (shortcuts) => {
       
       if (isModifierPressed) {
         const key = e.key.toLowerCase();
-        const shortcut = shortcuts.find(s => s.key === key && (!s.shift || e.shiftKey));
+        const shortcut = shortcuts.find(s => s.key === key && Boolean(s.shift) === e.shiftKey);
         
         if (shortcut) {
           e.preventDefault();

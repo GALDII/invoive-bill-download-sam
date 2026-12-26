@@ -13,6 +13,13 @@ export const useUndoRedo = (initialState) => {
     setState(newState);
   }, []);
 
+  // Start over with a different document; undo must not bring the previous one back
+  const reset = useCallback((newState) => {
+    historyRef.current = [newState];
+    historyIndexRef.current = 0;
+    setState(newState);
+  }, []);
+
   const undo = useCallback(() => {
     if (historyIndexRef.current > 0) {
       historyIndexRef.current -= 1;
@@ -37,6 +44,7 @@ export const useUndoRedo = (initialState) => {
   return {
     state,
     setState: setStateWithHistory,
+    reset,
     undo,
     redo,
     canUndo,

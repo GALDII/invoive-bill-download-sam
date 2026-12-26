@@ -1,0 +1,147 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  passwordHash String
+  createdAt    DateTime  @default(now())
+  profile      Profile?
+  sessions     Session[]
+  customers    Customer[]
+  items        LibraryItem[]
+  templates    Template[]
+  invoices     Invoice[]
+}
+
+/// A signed-in browser. The id is a hash of the cookie, so a leaked table can't be used to sign in.
+model Session {
+  id        String   @id
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// The seller's own business details and PDF settings
+model Profile {
+  userId      String   @id
+  name        String
+  address     String   @default("")
+  gstin       String   @default("")
+  state       String   @default("")
+  stateCode   String   @default("")
+  terms       String   @default("")
+  logo        String?
+  showLogo    Boolean  @default(true)
+  pdfMargin   Int      @default(14)
+  pdfFontSize Int      @default(9)
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Customer {
+  id        String   @id @default(uuid())
+  userId    String
+  name      String
+  address   String   @default("")
+  gstin     String   @default("")
+  state     String   @default("")
+  stateCode String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, name])
+}
+
+model LibraryItem {
+  id          String   @id @default(uuid())
+  userId      String
+  description String
+  hsn         String   @default("")
+  quantity    Decimal  @default(1) @db.Decimal(14, 3)
+  rate        Decimal  @default(0) @db.Decimal(14, 4)
+  gstRate     Decimal  @default(0) @db.Decimal(5, 2)
+  category    String   @default("")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Template {
+  id        String   @id @default(uuid())
+  userId    String
+  name      String
+  data      Json
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+enum InvoiceStatus {
+  Draft
+  Sent
+  Paid
+}
+
+/// Seller and buyer are copied onto the invoice, so later edits never change an issued one
+model Invoice {
+  id              String        @id @default(uuid())
+  userId          String
+  number          String
+  date            DateTime      @db.Date
+  dueDate         DateTime?     @db.Date
+  status          InvoiceStatus @default(Draft)
+  reverseCharge   Boolean       @default(false)
+  sellerName      String
+  sellerAddress   String        @default("")
+  sellerGstin     String        @default("")
+  sellerState     String        @default("")
+  sellerStateCode String        @default("")
+  buyerName       String
+  buyerAddress    String        @default("")
+  buyerGstin      String        @default("")
+  buyerState      String        @default("")
+  buyerStateCode  String        @default("")
+  terms           String        @default("")
+  isInterState    Boolean
+  subtotal        Decimal       @db.Decimal(16, 2)
+  totalCgst       Decimal       @db.Decimal(16, 2)
+  totalSgst       Decimal       @db.Decimal(16, 2)
+  totalIgst       Decimal       @db.Decimal(16, 2)
+  grandTotal      Decimal       @db.Decimal(16, 2)
+  amountPaid      Decimal       @default(0) @db.Decimal(16, 2)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items           InvoiceItem[]
+
+  @@unique([userId, number])
+  @@index([userId, date])
+}
+
+model InvoiceItem {
+  id          String  @id @default(uuid())
+  invoiceId   String
+  position    Int
+  description String
+  hsn         String  @default("")
+  quantity    Decimal @db.Decimal(14, 3)
+  rate        Decimal @db.Decimal(14, 4)
+  gstRate     Decimal @db.Decimal(5, 2)
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+}

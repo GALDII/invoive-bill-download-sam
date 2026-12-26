@@ -15,12 +15,24 @@
     "react-dom": "^19.2.0",
     "react-scripts": "5.0.1",
     "web-vitals": "^2.1.0",
-    "yarn": "^1.22.22"
+    "yarn": "^1.22.22",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "prisma": "7.10.1",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.0.0",
+    "typescript": "^5.9.0"
   },
   "scripts": {
-    "start": "react-scripts start",
+    "start": "concurrently -k -n api,web \"npm:server\" \"npm:client\"",
+    "client": "react-scripts start",
+    "server": "node --watch server/index.mjs",
     "build": "react-scripts build",
+    "serve": "node server/index.mjs",
+    "db:migrate": "prisma migrate deploy",
+    "postinstall": "prisma generate",
     "test": "react-scripts test",
+    "test:server": "node --test server/api.test.mjs",
     "eject": "react-scripts eject"
   },
   "eslintConfig": {
@@ -43,6 +55,16 @@
   },
   "devDependencies": {
     "@babel/plugin-proposal-private-property-in-object": "^7.21.11",
-    "gh-pages": "^6.3.0"
-  }
+    "gh-pages": "^6.3.0",
+    "concurrently": "^9.0.0"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "overrides": {
+    "react-scripts": {
+      "typescript": "$typescript"
+    }
+  },
+  "proxy": "http://127.0.0.1:4000"
 }

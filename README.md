@@ -1,70 +1,38 @@
-# Getting Started with Create React App
+# GST invoices
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+Create GST invoices, track payments and export GSTR-1 figures. Each business registers an account, and everything it enters is stored in PostgreSQL.
 
-## Available Scripts
+The website is React (`src/`), the API is Express (`server/`) and the database is reached through Prisma (`prisma/`). See [FEATURES.md](FEATURES.md) for what it does.
 
-In the project directory, you can run:
+## Run it on your computer
 
-### `yarn start`
+Needs Node.js 22.12 or newer. Use npm, not yarn: `yarn.lock` is out of date.
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+1. `npm install`
+2. Copy `.env.example` to `.env` and set `DATABASE_URL`. Never commit `.env`.
+3. For a new, empty database only: `npm run db:migrate` creates the tables.
+4. `npm start`, then open http://localhost:3000. The API runs on port 4000.
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+## Commands
 
-### `yarn test`
+| Command | What it does |
+| --- | --- |
+| `npm start` | Website and API, both reloading on changes |
+| `npm test` | Website tests |
+| `npm run test:server` | API tests. They use the database in `.env`, and create and delete their own accounts |
+| `npm run build` | Builds the website into `build/` |
+| `npm run serve` | Runs the API and the built website together |
+| `npm run db:migrate` | Applies new files in `prisma/migrations` to the database |
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+## Put it online
 
-### `yarn build`
+It needs a host that runs Node.js; a static host such as GitHub Pages can't run the API. Run `npm run build`, then `npm run serve`, over HTTPS, with these variables:
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+- `DATABASE_URL`
+- `NODE_ENV=production`, which makes the login cookie HTTPS-only
+- `PORT`, usually set by the host
+- `TRUST_PROXY=1` when the app is behind one proxy, as on most hosts, so login limits apply per visitor
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+## Change the database
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
-
-### `yarn eject`
-
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
-
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
-
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
-
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
-
-## Learn More
-
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
-
-To learn React, check out the [React documentation](https://reactjs.org/).
-
-### Code Splitting
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
-
-### Analyzing the Bundle Size
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
-
-### Making a Progressive Web App
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
-
-### Advanced Configuration
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
-
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `yarn build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+Edit `prisma/schema.prisma`, then run `npx prisma migrate dev --name what-changed` against a development database, not the live one. Commit the new migration, then run `npm run db:migrate` for the live database.

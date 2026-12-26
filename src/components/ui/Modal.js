@@ -1,42 +1,41 @@
-import React from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { X } from 'lucide-react';
 
-const Modal = ({ isOpen, onClose, title, children, size = 'md', showCloseButton = true }) => {
-  if (!isOpen) return null;
+const sizeClasses = { sm: 'max-w-md', md: 'max-w-lg', lg: 'max-w-2xl' };
 
-  const sizeClasses = {
-    sm: 'max-w-md',
-    md: 'max-w-lg',
-    lg: 'max-w-2xl',
-    xl: 'max-w-4xl',
-    full: 'max-w-full mx-4',
-  };
+// The native dialog closes on Escape, keeps focus inside and returns it afterwards
+const Modal = ({ onClose, title, children, size = 'md' }) => {
+  const ref = useRef(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black bg-opacity-50" onClick={onClose}>
-      <div
-        className={`bg-white dark:bg-slate-800 rounded-xl shadow-xl ${sizeClasses[size]} w-full max-h-[90vh] overflow-y-auto`}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {(title || showCloseButton) && (
-          <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-slate-700">
-            {title && <h2 className="text-xl font-bold text-gray-900 dark:text-white">{title}</h2>}
-            {showCloseButton && (
-              <button
-                onClick={onClose}
-                className="p-2 hover:bg-gray-100 dark:hover:bg-slate-700 rounded-lg transition-colors"
-                aria-label="Close"
-              >
-                <X size={20} className="text-gray-500 dark:text-gray-400" />
-              </button>
-            )}
-          </div>
-        )}
-        <div className="p-6">{children}</div>
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      onCancel={(e) => { e.preventDefault(); onClose(); }}
+      onMouseDown={(e) => { if (e.target === ref.current) onClose(); }}
+      className={`m-auto p-0 w-[calc(100%-2rem)] ${sizeClasses[size]} max-h-[90vh] rounded-xl shadow-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 backdrop:bg-black/50`}
+    >
+      <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-slate-700">
+        <h2 id={titleId} className="text-lg font-bold">{title}</h2>
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-2 rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+          aria-label="Close"
+        >
+          <X size={20} />
+        </button>
       </div>
-    </div>
+      <div className="p-6">{children}</div>
+    </dialog>
   );
 };
 
 export default Modal;
-

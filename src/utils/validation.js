@@ -1,116 +1,54 @@
-/**
- * Validate GSTIN format
- */
-export const validateGSTIN = (gstin) => {
-  if (!gstin) return { valid: false, error: 'GSTIN is required' };
-  if (gstin.length !== 15) return { valid: false, error: 'GSTIN must be 15 characters' };
-  if (!/^[0-9A-Z]{15}$/.test(gstin)) return { valid: false, error: 'Invalid GSTIN format (must be alphanumeric)' };
-  return { valid: true };
-};
+// Shared by the browser and the API server, so both apply the same rules
+import { getGSTINError } from './gstin.js';
+import { calculateTotals } from './invoice.js';
 
-/**
- * Validate email format
- */
-export const validateEmail = (email) => {
-  if (!email) return { valid: true }; // Optional field
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!emailRegex.test(email)) {
-    return { valid: false, error: 'Invalid email format' };
-  }
-  return { valid: true };
-};
+const isBlank = (value) => !String(value ?? '').trim();
+const isDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value || '') && !Number.isNaN(Date.parse(value));
 
-/**
- * Validate required field
- */
-export const validateRequired = (value, fieldName) => {
-  if (!value || (typeof value === 'string' && !value.trim())) {
-    return { valid: false, error: `${fieldName} is required` };
-  }
-  return { valid: true };
-};
-
-/**
- * Validate number
- */
-export const validateNumber = (value, min = 0, max = Infinity) => {
-  const num = Number(value);
-  if (isNaN(num)) {
-    return { valid: false, error: 'Must be a valid number' };
-  }
-  if (num < min) {
-    return { valid: false, error: `Must be at least ${min}` };
-  }
-  if (num > max) {
-    return { valid: false, error: `Must be at most ${max}` };
-  }
-  return { valid: true };
-};
-
-/**
- * Validate invoice data
- */
-export const validateInvoice = (invoiceData) => {
+export const validateParty = (party, prefix = '') => {
   const errors = {};
-
-  // Validate seller details
-  if (!invoiceData.sellerDetails?.name) {
-    errors.sellerName = 'Seller name is required';
-  }
-  if (!invoiceData.sellerDetails?.gstin) {
-    errors.sellerGstin = 'Seller GSTIN is required';
-  } else {
-    const gstinValidation = validateGSTIN(invoiceData.sellerDetails.gstin);
-    if (!gstinValidation.valid) {
-      errors.sellerGstin = gstinValidation.error;
+  if (isBlank(party?.name)) errors[`${prefix}name`] = 'Enter the business name';
+  if (!isBlank(party?.gstin)) {
+    const gstinError = getGSTINError(party.gstin);
+    if (gstinError) errors[`${prefix}gstin`] = gstinError;
+    else if (party.stateCode && Number(party.stateCode) !== Number(party.gstin.slice(0, 2))) {
+      errors[`${prefix}state`] = `This GSTIN belongs to state ${party.gstin.slice(0, 2)}`;
     }
   }
-
-  // Validate buyer details
-  if (!invoiceData.buyerDetails?.name) {
-    errors.buyerName = 'Buyer name is required';
-  }
-  if (!invoiceData.buyerDetails?.address) {
-    errors.buyerAddress = 'Buyer address is required';
-  }
-  if (invoiceData.buyerDetails?.gstin) {
-    const gstinValidation = validateGSTIN(invoiceData.buyerDetails.gstin);
-    if (!gstinValidation.valid) {
-      errors.buyerGstin = gstinValidation.error;
-    }
-  }
-
-  // Validate invoice details
-  if (!invoiceData.invoiceDetails?.number) {
-    errors.invoiceNumber = 'Invoice number is required';
-  }
-  if (!invoiceData.invoiceDetails?.date) {
-    errors.invoiceDate = 'Invoice date is required';
-  }
-
-  // Validate items
-  if (!invoiceData.items || invoiceData.items.length === 0) {
-    errors.items = 'At least one item is required';
-  } else {
-    invoiceData.items.forEach((item, index) => {
-      if (!item.description) {
-        errors[`item${index}Description`] = 'Item description is required';
-      }
-      if (!item.quantity || item.quantity <= 0) {
-        errors[`item${index}Quantity`] = 'Valid quantity is required';
-      }
-      if (!item.rate || item.rate < 0) {
-        errors[`item${index}Rate`] = 'Valid rate is required';
-      }
-      if (item.gstRate < 0 || item.gstRate > 100) {
-        errors[`item${index}GstRate`] = 'GST rate must be between 0 and 100';
-      }
-    });
-  }
-
-  return {
-    valid: Object.keys(errors).length === 0,
-    errors,
-  };
+  return errors;
 };
 
+/** Returns { fieldKey: message }; empty when the invoice is valid. */
+export const validateInvoice = (invoice) => {
+  const { sellerDetails, buyerDetails, invoiceDetails, items = [] } = invoice;
+  const errors = {
+    ...validateParty(sellerDetails, 'seller.'),
+    ...validateParty(buyerDetails, 'buyer.'),
+  };
+
+  if (isBlank(sellerDetails?.gstin)) errors['seller.gstin'] = 'Enter your GSTIN';
+  if (isBlank(buyerDetails?.address)) errors['buyer.address'] = 'Enter the buyer address';
+  if (isBlank(buyerDetails?.stateCode)) errors['buyer.state'] = 'Choose the state; it decides IGST or CGST + SGST';
+
+  if (isBlank(invoiceDetails?.number)) errors.number = 'Enter the invoice number';
+  if (!isDate(invoiceDetails?.date)) errors.date = 'Enter the invoice date';
+  if (invoiceDetails?.dueDate) {
+    if (!isDate(invoiceDetails.dueDate)) errors.dueDate = 'Enter a valid date';
+    else if (invoiceDetails.dueDate < invoiceDetails.date) errors.dueDate = 'Due date is before the invoice date';
+  }
+
+  if (items.length === 0) errors.items = 'Add at least one item';
+  items.forEach((item, i) => {
+    if (isBlank(item.description)) errors[`items.${i}.description`] = 'Enter the item name';
+    if (!(Number(item.quantity) > 0)) errors[`items.${i}.quantity`] = 'Must be above 0';
+    if (!(Number(item.rate) > 0)) errors[`items.${i}.rate`] = 'Must be above 0';
+    if (!(Number(item.gstRate) >= 0 && Number(item.gstRate) <= 100)) errors[`items.${i}.gstRate`] = '0 to 100';
+  });
+
+  const paid = Number(invoice.amountPaid || 0);
+  if (!(paid >= 0)) errors.amountPaid = 'Must be 0 or more';
+  else if (paid > calculateTotals(items, sellerDetails, buyerDetails).roundedGrandTotal) {
+    errors.amountPaid = 'More than the invoice total';
+  }
+  return errors;
+};

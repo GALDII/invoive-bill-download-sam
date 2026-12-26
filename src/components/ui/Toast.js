@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { X, CheckCircle, AlertCircle, Info, AlertTriangle } from 'lucide-react';
 
 const ToastContext = createContext();
@@ -6,7 +6,7 @@ const ToastContext = createContext();
 export const ToastProvider = ({ children }) => {
   const [toasts, setToasts] = useState([]);
 
-  const showToast = (message, type = 'info', duration = 3000) => {
+  const showToast = useCallback((message, type = 'info', duration = type === 'error' ? 7000 : 3000) => {
     const id = Date.now() + Math.random();
     const newToast = { id, message, type };
     setToasts(prev => [...prev, newToast]);
@@ -16,22 +16,23 @@ export const ToastProvider = ({ children }) => {
     }, duration);
     
     return id;
-  };
+  }, []);
 
-  const removeToast = (id) => {
+  const removeToast = useCallback((id) => {
     setToasts(prev => prev.filter(t => t.id !== id));
-  };
+  }, []);
+  const value = useMemo(() => ({ showToast, removeToast }), [showToast, removeToast]);
 
   return (
-    <ToastContext.Provider value={{ showToast, removeToast }}>
+    <ToastContext.Provider value={value}>
       {children}
-      <div className="fixed top-4 right-4 z-50 space-y-2 max-w-md pointer-events-none">
+      <div role="status" aria-live="polite" className="fixed top-4 right-4 left-4 sm:left-auto z-50 space-y-2 sm:max-w-md pointer-events-none">
         {toasts.map(toast => {
           const bgColors = {
-            success: 'bg-green-500',
-            error: 'bg-red-500',
-            warning: 'bg-yellow-500',
-            info: 'bg-blue-500',
+            success: 'bg-emerald-700',
+            error: 'bg-red-700',
+            warning: 'bg-amber-700',
+            info: 'bg-blue-700',
           };
           
           return (

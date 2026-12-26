@@ -1,14 +1,14 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { convertAmountToWords } from './format';
-import { getLogo } from './imageUtils';
+import { calculateTotals, getBalance } from './invoice';
 
-export const generatePDF = async (invoiceDetails, sellerDetails, buyerDetails, items, totals, options = {}) => {
-    // Get PDF settings
-    const pdfSettings = JSON.parse(localStorage.getItem('pdfSettings') || '{}');
-    const margin = pdfSettings.margin || 14;
-    const fontSize = pdfSettings.fontSize || 9;
-    const showLogo = options.showLogo !== false;
+/** Builds the PDF used for the preview, the download and printing, so all three always match. */
+export const buildPDF = (invoice, profile = {}) => {
+    const { invoiceDetails, sellerDetails, buyerDetails, items } = invoice;
+    const totals = calculateTotals(items, sellerDetails, buyerDetails);
+    const margin = profile.pdfMargin || 14;
+    const fontSize = profile.pdfFontSize || 9;
 
     const doc = new jsPDF('p', 'mm', 'a4');
 
@@ -16,27 +16,19 @@ export const generatePDF = async (invoiceDetails, sellerDetails, buyerDetails, i
     const pageHeight = doc.internal.pageSize.getHeight();
     const center = pageWidth / 2;
 
-    // --- Page Border ---
-    doc.setDrawColor(0, 0, 0);
-    doc.setLineWidth(0.5);
-    doc.rect(5, 5, pageWidth - 10, pageHeight - 10);
-
     // Company Information (Seller) - Starting at top
-    let currentY = 10;
+    let currentY = 13;
     
-    // Add logo if available
-    if (showLogo) {
-      const logo = getLogo();
-      if (logo) {
+    if (profile.logo && profile.showLogo) {
         try {
-          doc.addImage(logo, 'PNG', margin, currentY, 30, 15);
-          currentY += 18;
+            const { width, height } = doc.getImageProperties(profile.logo);
+            const scale = Math.min(30 / width, 15 / height);
+            doc.addImage(profile.logo, margin, 8, width * scale, height * scale);
         } catch (error) {
-          console.error('Error adding logo:', error);
+            console.error('The logo could not be added to the PDF', error);
         }
-      }
     }
-    
+
     doc.setTextColor(0, 0, 0);
     doc.setFontSize(16);
     doc.setFont('helvetica', 'bold');
@@ -45,7 +37,9 @@ export const generatePDF = async (invoiceDetails, sellerDetails, buyerDetails, i
     currentY += 5;
     doc.setFontSize(9);
     doc.setFont('helvetica', 'normal');
-    doc.text(sellerDetails.address, center, currentY, { align: 'center' });
+    const sellerAddress = doc.splitTextToSize(sellerDetails.address, pageWidth - 80);
+    doc.text(sellerAddress, center, currentY, { align: 'center' });
+    currentY += (sellerAddress.length - 1) * 4;
 
     currentY += 5;
     const gstinText = `GSTIN : ${sellerDetails.gstin}`;
@@ -120,8 +114,15 @@ export const generatePDF = async (invoiceDetails, sellerDetails, buyerDetails, i
     doc.setFont('helvetica', 'normal');
     doc.text(invoiceDetails.reverseCharge, valueX, currentY + 15);
 
+    if (invoiceDetails.dueDate) {
+        doc.setFont('helvetica', 'bold');
+        doc.text('Due Date', keyX, currentY + 20);
+        doc.setFont('helvetica', 'normal');
+        doc.text(invoiceDetails.dueDate, valueX, currentY + 20);
+    }
+
     // Right Column (Consignee / Shipped To)
-    let y2 = currentY + 25;
+    let y2 = currentY + 28;
     doc.setFont('helvetica', 'bold');
     doc.text('Details of Consignee | Shipped to', keyX, y2);
     doc.setFont('helvetica', 'normal');
@@ -134,6 +135,13 @@ export const generatePDF = async (invoiceDetails, sellerDetails, buyerDetails, i
     doc.text(`State Code : ${buyerDetails.stateCode}`, keyX, rightY + 15);
 
     // Product Details Table
+    // Sales to another state carry a single IGST; sales within the state split into CGST + SGST
+    const taxes = totals.isInterState
+        ? [{ name: 'IGST', share: 1, total: totals.totalIgst }]
+        : [
+            { name: 'CGST', share: 0.5, total: totals.totalCgst },
+            { name: 'SGST', share: 0.5, total: totals.totalSgst },
+        ];
     const tableStartY = Math.max(leftY, rightY) + 20;
     const tableHead = [
         [
@@ -143,32 +151,28 @@ export const generatePDF = async (invoiceDetails, sellerDetails, buyerDetails, i
             { content: 'QTY', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
             { content: 'Rate', rowSpan: 2, styles: { halign: 'right', valign: 'middle' } },
             { content: 'Taxable Value', rowSpan: 2, styles: { halign: 'right', valign: 'middle' } },
-            { content: 'CGST', colSpan: 2, styles: { halign: 'center' } },
-            { content: 'SGST', colSpan: 2, styles: { halign: 'center' } },
+            ...taxes.map(tax => ({ content: tax.name, colSpan: 2, styles: { halign: 'center' } })),
             { content: 'Total', rowSpan: 2, styles: { halign: 'right', valign: 'middle' } },
         ],
-        [
+        taxes.flatMap(() => [
             { content: 'Rate', styles: { halign: 'right' } },
             { content: 'Amount', styles: { halign: 'right' } },
-            { content: 'Rate', styles: { halign: 'right' } },
-            { content: 'Amount', styles: { halign: 'right' } },
-        ]
+        ])
     ];
 
     const tableBody = [];
     items.forEach((item, index) => {
         const taxableValue = (parseFloat(item.quantity) || 0) * (parseFloat(item.rate) || 0);
-        const cgstRate = (parseFloat(item.gstRate) || 0) / 2;
-        const sgstRate = (parseFloat(item.gstRate) || 0) / 2;
-        const cgstAmount = (taxableValue * cgstRate) / 100;
-        const sgstAmount = (taxableValue * sgstRate) / 100;
-        const itemTotal = taxableValue + cgstAmount + sgstAmount;
+        const gstRate = parseFloat(item.gstRate) || 0;
+        const itemTotal = taxableValue + (taxableValue * gstRate) / 100;
 
         tableBody.push([
             index + 1, item.description, item.hsn, item.quantity,
             `Rs. ${Number(item.rate).toFixed(2)}`, `Rs. ${taxableValue.toFixed(2)}`,
-            `${cgstRate.toFixed(2)}%`, `Rs. ${cgstAmount.toFixed(2)}`,
-            `${sgstRate.toFixed(2)}%`, `Rs. ${sgstAmount.toFixed(2)}`,
+            ...taxes.flatMap(tax => [
+                `${(gstRate * tax.share).toFixed(2)}%`,
+                `Rs. ${((taxableValue * gstRate * tax.share) / 100).toFixed(2)}`,
+            ]),
             `Rs. ${itemTotal.toFixed(2)}`,
         ]);
     });
@@ -180,10 +184,10 @@ export const generatePDF = async (invoiceDetails, sellerDetails, buyerDetails, i
         { content: totalQty, styles: { fontStyle: 'bold', halign: 'center' } },
         { content: '', styles: { fontStyle: 'bold', halign: 'right' } },
         { content: `Rs. ${totals.subtotal.toFixed(2)}`, styles: { fontStyle: 'bold', halign: 'right' } },
-        '',
-        { content: `Rs. ${totals.totalCgst.toFixed(2)}`, styles: { fontStyle: 'bold', halign: 'right' } },
-        '',
-        { content: `Rs. ${totals.totalSgst.toFixed(2)}`, styles: { fontStyle: 'bold', halign: 'right' } },
+        ...taxes.flatMap(tax => [
+            '',
+            { content: `Rs. ${tax.total.toFixed(2)}`, styles: { fontStyle: 'bold', halign: 'right' } },
+        ]),
         { content: `Rs. ${totals.grandTotal.toFixed(2)}`, styles: { fontStyle: 'bold', halign: 'right' } }
     ]);
 
@@ -212,9 +216,9 @@ export const generatePDF = async (invoiceDetails, sellerDetails, buyerDetails, i
             3: { halign: 'center', cellWidth: 10 },
             4: { halign: 'right' },
             5: { halign: 'right' },
-            6: { halign: 'right', cellWidth: 12 },
+            6: { halign: 'right', cellWidth: totals.isInterState ? 15 : 12 },
             7: { halign: 'right' },
-            8: { halign: 'right', cellWidth: 12 },
+            8: totals.isInterState ? { halign: 'right' } : { halign: 'right', cellWidth: 12 },
             9: { halign: 'right' },
             10: { halign: 'right' },
         },
@@ -229,6 +233,10 @@ export const generatePDF = async (invoiceDetails, sellerDetails, buyerDetails, i
     // Final Amounts & Footer Section
     let finalY = doc.lastAutoTable.finalY;
     let footerStartY = finalY + 5;
+    if (footerStartY + 55 > pageHeight - 10) {
+        doc.addPage();
+        footerStartY = margin;
+    }
 
     const leftColWidth = (pageWidth - (margin * 2)) / 2;
     const rightColWidth = (pageWidth - (margin * 2)) / 2;
@@ -260,8 +268,7 @@ export const generatePDF = async (invoiceDetails, sellerDetails, buyerDetails, i
     autoTable(doc, {
         body: [
             ['Total Amount Before Tax', `Rs. ${totals.subtotal.toFixed(2)}`],
-            ['Add : CGST', `Rs. ${totals.totalCgst.toFixed(2)}`],
-            ['Add : SGST', `Rs. ${totals.totalSgst.toFixed(2)}`],
+            ...taxes.map(tax => [`Add : ${tax.name}`, `Rs. ${tax.total.toFixed(2)}`]),
             [
                 { content: 'Total Tax Amount', styles: { fontStyle: 'bold', fillColor: [248, 249, 250] } },
                 { content: `Rs. ${totals.totalTax.toFixed(2)}`, styles: { fontStyle: 'bold', fillColor: [248, 249, 250] } }
@@ -271,7 +278,7 @@ export const generatePDF = async (invoiceDetails, sellerDetails, buyerDetails, i
                 { content: 'Final Invoice Amount', styles: { fontStyle: 'bold', fillColor: [248, 249, 250] } },
                 { content: `Rs. ${totals.roundedGrandTotal.toFixed(2)}`, styles: { fontStyle: 'bold', fillColor: [248, 249, 250] } }
             ],
-            ['Balance Due', `Rs. ${totals.roundedGrandTotal.toFixed(2)}`]
+            ['Balance Due', `Rs. ${getBalance({ ...invoice, totals }).toFixed(2)}`]
         ],
         startY: summaryStartY,
         margin: { left: center + 2, right: margin + 1 },
@@ -292,20 +299,20 @@ export const generatePDF = async (invoiceDetails, sellerDetails, buyerDetails, i
     // Terms & Signature
     let bottomY = footerStartY + containerHeight + 15;
 
-    if (bottomY > pageHeight - 35) {
+    doc.setFontSize(8);
+    const terms = invoice.terms ? doc.splitTextToSize(invoice.terms, pageWidth / 2 - margin - 5) : [];
+    if (bottomY + Math.max(20, 4 + terms.length * 4) > pageHeight - 10) {
         doc.addPage();
-        doc.setDrawColor(0, 0, 0);
-        doc.setLineWidth(0.5);
-        doc.rect(5, 5, pageWidth - 10, pageHeight - 10);
         bottomY = margin;
     }
 
     doc.setFontSize(8);
-    doc.setFont('helvetica', 'bold');
-    doc.text('Terms And Conditions', margin, bottomY);
-    doc.setFont('helvetica', 'normal');
-    doc.text('1. This is an electronically generated document.', margin, bottomY + 4);
-    doc.text('2. All disputes are subject to Tiruppur jurisdiction.', margin, bottomY + 8);
+    if (terms.length) {
+        doc.setFont('helvetica', 'bold');
+        doc.text('Terms And Conditions', margin, bottomY);
+        doc.setFont('helvetica', 'normal');
+        terms.forEach((line, i) => doc.text(line, margin, bottomY + 4 + i * 4));
+    }
 
     doc.setFont('helvetica', 'normal');
     doc.text('Certified that the particular given above are true and correct for,', pageWidth - margin, bottomY, { align: 'right' });
@@ -313,157 +320,22 @@ export const generatePDF = async (invoiceDetails, sellerDetails, buyerDetails, i
     doc.text(`For, ${sellerDetails.name}`, pageWidth - margin, bottomY + 6, { align: 'right' });
     doc.text('Authorised Signatory', pageWidth - margin, bottomY + 20, { align: 'right' });
 
-    // Save PDF
-    doc.save(`Invoice-${invoiceDetails.number}.pdf`);
+    for (let page = 1; page <= doc.getNumberOfPages(); page++) {
+        doc.setPage(page);
+        doc.setDrawColor(0, 0, 0);
+        doc.setLineWidth(0.5);
+        doc.rect(5, 5, pageWidth - 10, pageHeight - 10);
+    }
+
+    return doc;
 };
 
-/**
- * Print invoice using browser print dialog
- */
-export const printInvoice = (invoiceDetails, sellerDetails, buyerDetails, items, totals) => {
-    const printWindow = window.open('', '_blank');
-    const printContent = generatePrintHTML(invoiceDetails, sellerDetails, buyerDetails, items, totals);
-    
-    printWindow.document.write(printContent);
-    printWindow.document.close();
-    printWindow.focus();
-    setTimeout(() => {
-        printWindow.print();
-        printWindow.close();
-    }, 250);
-};
+export const downloadPDF = (invoice, profile) =>
+    buildPDF(invoice, profile).save(`Invoice-${invoice.invoiceDetails.number}.pdf`);
 
-/**
- * Generate HTML for print preview
- */
-const generatePrintHTML = (invoiceDetails, sellerDetails, buyerDetails, items, totals) => {
-    const logo = getLogo();
-    const logoImg = logo ? `<img src="${logo}" style="max-width: 150px; max-height: 75px;" />` : '';
-    
-    return `
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Invoice ${invoiceDetails.number}</title>
-    <style>
-        @media print {
-            @page { margin: 20mm; }
-            body { margin: 0; }
-        }
-        body {
-            font-family: Arial, sans-serif;
-            padding: 20px;
-            max-width: 210mm;
-            margin: 0 auto;
-        }
-        .header { text-align: center; margin-bottom: 20px; }
-        .company-name { font-size: 18px; font-weight: bold; margin: 10px 0; }
-        .invoice-title { 
-            background: #e8f1fc; 
-            padding: 10px; 
-            text-align: center; 
-            font-weight: bold;
-            margin: 20px 0;
-        }
-        .details-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin: 20px 0; }
-        table { width: 100%; border-collapse: collapse; margin: 20px 0; }
-        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
-        th { background: #e8f1fc; font-weight: bold; }
-        .text-right { text-align: right; }
-        .text-center { text-align: center; }
-        .totals { margin-top: 20px; }
-        .footer { margin-top: 40px; font-size: 12px; }
-    </style>
-</head>
-<body>
-    <div class="header">
-        ${logoImg}
-        <div class="company-name">${sellerDetails.name}</div>
-        <div>${sellerDetails.address}</div>
-        <div>GSTIN: ${sellerDetails.gstin} | State Code: ${sellerDetails.stateCode}</div>
-    </div>
-    
-    <div class="invoice-title">TAX INVOICE</div>
-    
-    <div class="details-grid">
-        <div>
-            <strong>Details of Receiver | Billed to</strong><br>
-            ${buyerDetails.name}<br>
-            ${buyerDetails.address}<br>
-            GSTIN: ${buyerDetails.gstin}<br>
-            State: ${buyerDetails.state} (${buyerDetails.stateCode})
-        </div>
-        <div>
-            <strong>Invoice Number:</strong> ${invoiceDetails.number}<br>
-            <strong>Invoice Date:</strong> ${invoiceDetails.date}<br>
-            <strong>State:</strong> ${sellerDetails.state}<br>
-            <strong>Reverse Charge:</strong> ${invoiceDetails.reverseCharge}
-        </div>
-    </div>
-    
-    <table>
-        <thead>
-            <tr>
-                <th>Sr.</th>
-                <th>Description</th>
-                <th>HSN</th>
-                <th>Qty</th>
-                <th class="text-right">Rate</th>
-                <th class="text-right">Amount</th>
-                <th class="text-right">GST</th>
-                <th class="text-right">Total</th>
-            </tr>
-        </thead>
-        <tbody>
-            ${items.map((item, index) => {
-                const amount = (item.quantity || 0) * (item.rate || 0);
-                const gst = amount * (item.gstRate || 0) / 100;
-                const total = amount + gst;
-                return `
-                <tr>
-                    <td>${index + 1}</td>
-                    <td>${item.description}</td>
-                    <td>${item.hsn}</td>
-                    <td>${item.quantity}</td>
-                    <td class="text-right">₹${(item.rate || 0).toFixed(2)}</td>
-                    <td class="text-right">₹${amount.toFixed(2)}</td>
-                    <td class="text-right">${item.gstRate}%</td>
-                    <td class="text-right">₹${total.toFixed(2)}</td>
-                </tr>
-                `;
-            }).join('')}
-        </tbody>
-    </table>
-    
-    <div class="totals">
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
-            <div>
-                <strong>Total Invoice Amount in words:</strong><br>
-                ${convertAmountToWords(totals.roundedGrandTotal)}
-            </div>
-            <div>
-                <table>
-                    <tr><td>Subtotal</td><td class="text-right">₹${totals.subtotal.toFixed(2)}</td></tr>
-                    <tr><td>CGST</td><td class="text-right">₹${totals.totalCgst.toFixed(2)}</td></tr>
-                    <tr><td>SGST</td><td class="text-right">₹${totals.totalSgst.toFixed(2)}</td></tr>
-                    <tr><td>Round Off</td><td class="text-right">₹${totals.roundOffAmount.toFixed(2)}</td></tr>
-                    <tr style="font-weight: bold;"><td>Grand Total</td><td class="text-right">₹${totals.roundedGrandTotal.toFixed(2)}</td></tr>
-                </table>
-            </div>
-        </div>
-    </div>
-    
-    <div class="footer">
-        <p><strong>Terms And Conditions</strong></p>
-        <p>1. This is an electronically generated document.</p>
-        <p>2. All disputes are subject to Tiruppur jurisdiction.</p>
-        <p style="text-align: right;">
-            Certified that the particular given above are true and correct<br>
-            <strong>For, ${sellerDetails.name}</strong><br>
-            Authorised Signatory
-        </p>
-    </div>
-</body>
-</html>
-    `;
+/** Prints from a window the caller opened during the click, so pop-up blockers allow it. */
+export const printPDF = (invoice, profile, printWindow) => {
+    const doc = buildPDF(invoice, profile);
+    doc.autoPrint();
+    printWindow.location.href = URL.createObjectURL(doc.output('blob'));
 };
