@@ -26,7 +26,9 @@ Needs Node.js 22.12 or newer. Use npm, not yarn: `yarn.lock` is out of date.
 
 ## Put it online
 
-It needs a host that runs Node.js; a static host such as GitHub Pages can't run the API. Run `npm run build`, then `npm run serve`, over HTTPS, with these variables:
+**On Vercel:** add `DATABASE_URL` under Settings → Environment Variables, then deploy. `vercel.json` and `api/index.mjs` do the rest. Vercel limits a request to 4.5 MB, so a larger backup file can't be imported there.
+
+**On another host:** it must run Node.js; a static host such as GitHub Pages can't run the API. Run `npm run build`, then `npm run serve`, over HTTPS, with these variables:
 
 - `DATABASE_URL`
 - `NODE_ENV=production`, which makes the login cookie HTTPS-only

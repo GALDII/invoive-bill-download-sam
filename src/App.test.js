@@ -93,6 +93,12 @@ test('signs in, keeps the error on a wrong password, and signs out', async () =>
   expect(await screen.findByRole('button', { name: 'Log in' })).toBeInTheDocument();
 });
 
+test('says so when the server answers with a page instead of data', async () => {
+  global.fetch = jest.fn(async () => ({ ok: true, status: 200, json: async () => JSON.parse('<!doctype html>') }));
+  render(<App />);
+  expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+});
+
 test('registering shows errors beside the field', async () => {
   signedIn = false;
   render(<App />);

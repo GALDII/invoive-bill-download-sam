@@ -14,7 +14,8 @@ import { validateInvoice, validateParty } from '../src/utils/validation.js';
 
 export const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', process.env.TRUST_PROXY ? Number(process.env.TRUST_PROXY) : 'loopback');
+// Vercel always puts exactly one proxy in front, which sets the visitor's address
+app.set('trust proxy', Number(process.env.TRUST_PROXY || process.env.VERCEL) || 'loopback');
 
 const api = express.Router();
 app.use('/api', api);
